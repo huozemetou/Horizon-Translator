@@ -144,6 +144,8 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> std::io
 fn no_pack_reason(entries: &BTreeMap<String, Vec<u8>>) -> &'static str {
     if entries.contains_key("modrinth.index.json") || entries.contains_key("manifest.json") {
         "this is a modpack, not a shader pack: install it with your launcher and convert a shader pack from its shaderpacks folder"
+    } else if entries.contains_key("pack.mcmeta") || entries.keys().any(|k| k.starts_with("assets/")) {
+        "this is a resource pack, not a shader pack: convert it as a resource pack instead"
     } else {
         "not an Iris/OptiFine pack"
     }
@@ -163,5 +165,15 @@ mod tests {
         }
         entries.insert("readme.txt".to_owned(), Vec::new());
         assert_eq!(no_pack_reason(&entries), "not an Iris/OptiFine pack");
+    }
+
+    #[test]
+    fn a_resource_pack_is_named_as_one() {
+        let mut entries = BTreeMap::new();
+        entries.insert("pack.mcmeta".to_owned(), Vec::new());
+        assert!(no_pack_reason(&entries).starts_with("this is a resource pack"));
+        entries.clear();
+        entries.insert("assets/minecraft/textures/x.png".to_owned(), Vec::new());
+        assert!(no_pack_reason(&entries).starts_with("this is a resource pack"));
     }
 }
