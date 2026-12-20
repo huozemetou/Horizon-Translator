@@ -62,13 +62,15 @@ fn appleskin_health_hud(
     };
     let (under, over) = m::bar(&icons, &bar, shown);
     let mut restored: Vec<m::Draw> = Vec::new();
-    if shown.health {
-        let kind = match inputs.kind {
-            horizon_client::hud_layout::HeartKind::Normal => "normal",
-            horizon_client::hud_layout::HeartKind::Poisoned => "poisoned",
-            horizon_client::hud_layout::HeartKind::Withered => "withered",
-            horizon_client::hud_layout::HeartKind::Frozen => "frozen",
-        };
+    let kind = match inputs.kind {
+        horizon_client::hud_layout::HeartKind::Normal => "normal",
+        horizon_client::hud_layout::HeartKind::Poisoned => "poisoned",
+        horizon_client::hud_layout::HeartKind::Withered => "withered",
+        horizon_client::hud_layout::HeartKind::Frozen => "frozen",
+    };
+    // As the original: no estimate in peaceful, from 18 hunger up, or with poison, wither or Regeneration.
+    let peaceful = game.level.difficulty_id() == 0;
+    if shown.health && m::shows_health_estimate(inputs.food, kind, inputs.regeneration, peaceful) {
         let increment = held.map_or(0.0, |(nutrition, saturation)| {
             m::estimated_health(inputs.food, inputs.saturation, exhaustion, (nutrition, saturation), inputs.health < inputs.max_health)
         });

@@ -553,6 +553,12 @@ pub fn estimated_health(food: i32, saturation: f32, exhaustion: f32, held: (u32,
     health
 }
 
+/// Whether the held food's estimated health shows at all: below 18 hunger, outside peaceful, and
+/// with no poison, wither or Regeneration effect (the original's `shouldShowEstimatedHealth`).
+pub fn shows_health_estimate(food: i32, kind: &str, regeneration: bool, peaceful: bool) -> bool {
+    food < 18 && !peaceful && !regeneration && kind != "poisoned" && kind != "withered"
+}
+
 /// The hearts the held food would restore, flashing like the hunger preview: over the hearts at `icons` (left one
 /// first) that go from empty or half to more. `kind` and `hardcore` pick the heart sprites, as the game drew them.
 pub fn health_preview(
@@ -831,6 +837,20 @@ mod tests {
         // Odd values (NaN from a server that sends nothing) give nothing.
         assert_eq!(estimated_health(20, f32::NAN, 0.0, (0, 0.0), true), 0.0);
         assert_eq!(estimated_health(20, 5.0, f32::NAN, (0, 0.0), true), 0.0);
+    }
+
+    #[test]
+    fn the_health_estimate_gates_like_the_original() {
+        // Shown only below 18 hunger, outside peaceful, and without poison, wither or Regeneration.
+        assert!(shows_health_estimate(17, "normal", false, false));
+        assert!(!shows_health_estimate(18, "normal", false, false));
+        assert!(!shows_health_estimate(20, "normal", false, false));
+        assert!(!shows_health_estimate(17, "normal", false, true));
+        assert!(!shows_health_estimate(17, "poisoned", false, false));
+        assert!(!shows_health_estimate(17, "withered", false, false));
+        assert!(!shows_health_estimate(17, "normal", true, false));
+        // Frozen hearts (powder snow) are not one of the original's gates.
+        assert!(shows_health_estimate(17, "frozen", false, false));
     }
 
     #[test]
