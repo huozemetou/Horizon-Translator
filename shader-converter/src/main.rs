@@ -15,6 +15,7 @@ mod blocks;
 mod bufsize;
 mod cloudsoff;
 mod skyblend;
+mod swizzle;
 mod tex2d;
 mod compute;
 mod files;

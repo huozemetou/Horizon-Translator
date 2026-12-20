@@ -96,6 +96,11 @@ const RULES: &[Rule] = &[
         apply: crate::blocks::flatten,
     },
     Rule {
+        name: "shadow-scalar-swizzle",
+        why: "a shadow sampler's `texture()` returns a float, and naga refuses a swizzle on a scalar (`texture(shadowtex0, p).x`); the swizzle is dropped",
+        apply: crate::swizzle::fix,
+    },
+    Rule {
         name: "struct-varyings",
         why: "naga cannot pass a struct between stages (`flat out FogParams fog;`); each member becomes its own varying, copied out at the end of the vertex `main` and back into the struct at the start of the fragment `main`",
         apply: struct_varyings,
