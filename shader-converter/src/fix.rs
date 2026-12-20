@@ -91,6 +91,11 @@ const RULES: &[Rule] = &[
         apply: declare_missing,
     },
     Rule {
+        name: "block-varyings",
+        why: "naga cannot take an interpolation qualifier on an interface block member (`out DATA { flat vec2 x; };`); each member becomes a plain varying",
+        apply: crate::blocks::flatten,
+    },
+    Rule {
         name: "struct-varyings",
         why: "naga cannot pass a struct between stages (`flat out FogParams fog;`); each member becomes its own varying, copied out at the end of the vertex `main` and back into the struct at the start of the fragment `main`",
         apply: struct_varyings,
