@@ -634,6 +634,11 @@ pub fn held_food(main: Option<(u32, f32)>, off: Option<(u32, f32)>, offhand: boo
 /// The most icons a tooltip row shows; a bigger value ends its row in `x12` instead.
 pub const TOOLTIP_ICONS: usize = 10;
 
+/// The icons one row draws: its bars, or one when its count text gives the rest (as the original does).
+fn row_icons(bars: usize) -> usize {
+    if bars > TOOLTIP_ICONS { 1 } else { bars }
+}
+
 fn icons_of(nutrition: u32, saturation: f32) -> (usize, usize) {
     (nutrition.div_ceil(2) as usize, (saturation.max(0.0) / 2.0).ceil() as usize)
 }
@@ -651,23 +656,23 @@ pub fn tooltip(nutrition: u32, saturation: f32, hunger_effect: bool) -> Vec<Draw
     let (full, half) = shanks(hunger_effect);
     let (h, s) = icons_of(nutrition, saturation);
     let [hunger_text, saturation_text] = tooltip_texts(nutrition, saturation);
-    for k in 0..h.min(TOOLTIP_ICONS) {
+    for k in 0..row_icons(h) {
         let x = (k * 9) as i32;
         out.push(Draw::Sprite { name: "hud/food_empty", x, y: 0, color: 0xFFFF_FFFF });
         let name = if hunger_text.is_some() || 2 * k as u32 + 2 <= nutrition { full } else { half };
         out.push(Draw::Sprite { name, x, y: 0, color: 0xFFFF_FFFF });
     }
     if let Some(text) = hunger_text {
-        out.push(Draw::Text { text, x: (TOOLTIP_ICONS * 9) as i32 + 2, y: 1, color: 0xFFFF_FFFF });
+        out.push(Draw::Text { text, x: (row_icons(h) * 9) as i32 + 2, y: 1, color: 0xFFFF_FFFF });
     }
-    for k in 0..s.min(TOOLTIP_ICONS) {
+    for k in 0..row_icons(s) {
         let x = (k * 9) as i32;
         out.push(Draw::Sprite { name: "hud/food_empty", x, y: 10, color: 0xFFFF_FFFF });
         let p = if saturation_text.is_some() { 2.0 } else { (saturation - 2.0 * k as f32).clamp(0.0, 2.0) };
         out.extend(outline(x, 10, p, 0xFF));
     }
     if let Some(text) = saturation_text {
-        out.push(Draw::Text { text, x: (TOOLTIP_ICONS * 9) as i32 + 2, y: 11, color: GOLD });
+        out.push(Draw::Text { text, x: (row_icons(s) * 9) as i32 + 2, y: 11, color: GOLD });
     }
     out
 }
@@ -679,7 +684,7 @@ pub fn tooltip_size(nutrition: u32, saturation: f32, text_width: f32) -> Option<
     if h == 0 && s == 0 {
         return None;
     }
-    let icons = h.max(s).min(TOOLTIP_ICONS);
+    let icons = row_icons(h).max(row_icons(s));
     let text = if text_width > 0.0 { 2.0 + text_width } else { 0.0 };
     let height = if s > 0 { 19.0 } else { 9.0 };
     Some([icons as f32 * 9.0 + text, height])
@@ -902,9 +907,9 @@ mod tests {
         // Many: 10 icons, then the count.
         assert_eq!(tooltip_texts(40, 30.0), [Some("x20".into()), Some("x15".into())]);
         let big = tooltip(40, 30.0, false);
-        assert_eq!(big.iter().filter(|d| matches!(d, Draw::Sprite { name: "hud/food_empty", y: 0, .. })).count(), TOOLTIP_ICONS);
-        assert!(big.contains(&Draw::Text { text: "x20".into(), x: 92, y: 1, color: 0xFFFF_FFFF }));
-        assert_eq!(tooltip_size(40, 30.0, 12.0), Some([104.0, 19.0]));
+        assert_eq!(big.iter().filter(|d| matches!(d, Draw::Sprite { name: "hud/food_empty", y: 0, .. })).count(), 1);
+        assert!(big.contains(&Draw::Text { text: "x20".into(), x: 11, y: 1, color: 0xFFFF_FFFF }));
+        assert_eq!(tooltip_size(40, 30.0, 12.0), Some([23.0, 19.0]));
     }
 
     #[test]
