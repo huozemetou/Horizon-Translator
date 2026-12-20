@@ -71,7 +71,8 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("preview", "What the held food restores"),
     ("offhand", "Held food in the off hand"),
     ("health", "Health the held food restores"),
-    ("tooltip", "Food values in tooltips"),
+    ("showFoodValuesInTooltip", "Food values in tooltips (hold Shift)"),
+    ("showFoodValuesInTooltipAlways", "Food values without holding Shift"),
 ];
 
 // ------------------------------------------------------------------ text
@@ -608,6 +609,11 @@ pub fn health_preview(
     out
 }
 
+/// The food a tooltip shows, if any: with the first option on, when the second one is on or SHIFT is held.
+pub fn tooltip_food(gated: bool, always: bool, shift: bool, food: Option<(u32, f32)>) -> Option<(u32, f32)> {
+    if gated && (always || shift) { food } else { None }
+}
+
 /// Whether the player can eat now: not at full hunger, or the food can always be eaten (a golden apple).
 pub fn can_eat(food: i32, always_eat: bool) -> bool {
     always_eat || food < 20
@@ -774,6 +780,24 @@ mod tests {
         let px = pixels(&over);
         assert!(!px.is_empty() && px.iter().all(|p| p.0 >= 92));
         assert!(px.iter().all(|p| p.2 >> 24 == flash(8)));
+    }
+
+    #[test]
+    fn tooltips_follow_shift_and_the_options() {
+        let food = Some((4, 2.4));
+        // Gated on SHIFT: shown only while it is held, unless "always" is on.
+        assert_eq!(tooltip_food(true, false, false, food), None);
+        assert_eq!(tooltip_food(true, false, true, food), food);
+        assert_eq!(tooltip_food(true, true, false, food), food);
+        assert_eq!(tooltip_food(true, true, true, food), food);
+        // Turned off: never.
+        assert_eq!(tooltip_food(false, true, true, food), None);
+        // No food: nothing to show, SHIFT or not.
+        for shift in [false, true] {
+            for always in [false, true] {
+                assert_eq!(tooltip_food(true, always, shift, None), None);
+            }
+        }
     }
 
     #[test]
