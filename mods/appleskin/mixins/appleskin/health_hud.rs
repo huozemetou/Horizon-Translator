@@ -19,7 +19,13 @@ fn appleskin_health_hud(
         return;
     }
     let exhaustion = game.player.as_ref().map_or(0.0, |p| p.health.food.exhaustion);
-    let held = game.held().and_then(|s| game.items().get(&s.item)).and_then(|i| i.food);
+    // The main hand's food if it can be eaten now, else the off hand's (as the original does).
+    let food = |s: Option<&horizon_client::items::ItemStack>| {
+        s.and_then(|s| game.items().get(&s.item))
+            .filter(|i| i.food.is_some() && m::can_eat(inputs.food, i.can_always_eat))
+            .and_then(|i| i.food)
+    };
+    let held = m::held_food(food(game.stack_in(game.selected)), food(game.offhand.as_ref()), shown.offhand);
     let mut out = game.health_hud.layout(inputs, wi, hi);
     let is_shank = |d: &GuiDraw| matches!(d, GuiDraw::Sprite { sprite, .. } if sprite.starts_with("hud/food_empty"));
     let icons: Vec<(i32, i32)> = out
@@ -52,7 +58,7 @@ fn appleskin_health_hud(
         exhaustion,
         held,
         hunger_effect: inputs.hunger,
-        millis: inputs.millis,
+        tick: inputs.tick,
     };
     let (under, over) = m::bar(&icons, &bar, shown);
     let mut restored: Vec<m::Draw> = Vec::new();
@@ -66,7 +72,7 @@ fn appleskin_health_hud(
         let increment = held.map_or(0.0, |(nutrition, saturation)| {
             m::estimated_health(inputs.food, inputs.saturation, exhaustion, (nutrition, saturation), inputs.health < inputs.max_health)
         });
-        restored = m::health_preview(&hearts, inputs.health, inputs.max_health, increment, kind, inputs.hardcore, inputs.millis);
+        restored = m::health_preview(&hearts, inputs.health, inputs.max_health, increment, kind, inputs.hardcore, inputs.tick);
     }
     let gui = |d: m::Draw| match d {
         m::Draw::Sprite { name, x, y, color } => GuiDraw::Sprite {

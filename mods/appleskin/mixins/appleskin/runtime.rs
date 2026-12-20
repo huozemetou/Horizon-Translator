@@ -69,6 +69,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("saturation", "Saturation on the hunger bar"),
     ("exhaustion", "Exhaustion under the hunger bar"),
     ("preview", "What the held food restores"),
+    ("offhand", "Held food in the off hand"),
     ("health", "Health the held food restores"),
     ("tooltip", "Food values in tooltips"),
 ];
@@ -356,6 +357,7 @@ pub struct Shown {
     pub saturation: bool,
     pub exhaustion: bool,
     pub preview: bool,
+    pub offhand: bool,
     pub health: bool,
 }
 
@@ -366,6 +368,7 @@ impl Shown {
             saturation: flag("saturation", &read),
             exhaustion: flag("exhaustion", &read),
             preview: flag("preview", &read),
+            offhand: flag("offhand", &read),
             health: flag("health", &read),
         }
     }
@@ -375,7 +378,7 @@ impl Shown {
 }
 
 /// The player's hunger bar: hunger (0-20), saturation, exhaustion, the held food (hunger, saturation it gives),
-/// the Hunger effect (green shanks), and the time in milliseconds (the preview flashes).
+/// the Hunger effect (green shanks), and the game tick (the preview flashes).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bar {
     pub food: i32,
@@ -383,13 +386,24 @@ pub struct Bar {
     pub exhaustion: f32,
     pub held: Option<(u32, f32)>,
     pub hunger_effect: bool,
-    pub millis: i64,
+    pub tick: i32,
 }
 
-/// The preview's alpha, 0x50 to 0xE6 and back every 1.5 seconds.
-pub fn flash(millis: i64) -> u32 {
-    let phase = (millis.rem_euclid(1500)) as f32 / 1500.0 * std::f32::consts::TAU;
-    (80.0 + 150.0 * (0.5 - 0.5 * phase.cos())) as u32
+/// The most opaque the flashing preview gets (the original's `maxHudOverlayFlashAlpha` default).
+pub const MAX_FLASH: f32 = 0.65;
+
+/// The preview's opacity (0 to 255) at game tick `tick`, as the original flashes: it moves by 0.125 a tick
+/// between -0.5 and 1.5, is clamped to 0..1, and is scaled by MAX_FLASH. A 32-tick cycle.
+pub fn flash(tick: i32) -> u32 {
+    let k = tick.rem_euclid(32) as f32;
+    let u = if k <= 12.0 {
+        0.125 * k
+    } else if k <= 28.0 {
+        3.0 - 0.125 * k
+    } else {
+        -0.5 + 0.125 * (k - 28.0)
+    };
+    (u.clamp(0.0, 1.0) * MAX_FLASH * 255.0) as u32
 }
 
 /// `argb` with alpha `alpha`.
@@ -473,7 +487,7 @@ pub fn bar(icons: &[(i32, i32)], b: &Bar, shown: Shown) -> (Vec<Draw>, Vec<Draw>
         }
     }
     if let (true, Some((nutrition, saturation))) = (shown.preview, b.held) {
-        let alpha = flash(b.millis);
+        let alpha = flash(b.tick);
         let food = b.food.clamp(0, 20);
         let new_food = (food + nutrition as i32).min(20);
         let (full, half) = shanks(b.hunger_effect);
@@ -547,13 +561,13 @@ pub fn health_preview(
     increment: f32,
     kind: &str,
     hardcore: bool,
-    millis: i64,
+    tick: i32,
 ) -> Vec<Draw> {
     let mut out = Vec::new();
     if increment <= 0.0 {
         return out;
     }
-    let alpha = flash(millis);
+    let alpha = flash(tick);
     let new_health = (health + increment).min(max_health);
     let base = match kind {
         "poisoned" => "hud/heart/poisoned_",
@@ -592,6 +606,17 @@ pub fn health_preview(
         out.push(Draw::Sprite { name, x, y, color: with_alpha(0xFFFFFF, alpha) });
     }
     out
+}
+
+/// Whether the player can eat now: not at full hunger, or the food can always be eaten (a golden apple).
+pub fn can_eat(food: i32, always_eat: bool) -> bool {
+    always_eat || food < 20
+}
+
+/// The food the preview shows: the main hand's if it can be eaten, else the off hand's (when that option is on),
+/// as the original does.
+pub fn held_food(main: Option<(u32, f32)>, off: Option<(u32, f32)>, offhand: bool) -> Option<(u32, f32)> {
+    main.or(if offhand { off } else { None })
 }
 
 /// The most icons a tooltip row shows; a bigger value ends its row in `x12` instead.
@@ -664,7 +689,7 @@ mod tests {
     fn icons() -> Vec<(i32, i32)> {
         (0..10).map(|n| (100 - n * 8, 50)).collect()
     }
-    const ALL: Shown = Shown { saturation: true, exhaustion: true, preview: true, health: true };
+    const ALL: Shown = Shown { saturation: true, exhaustion: true, preview: true, offhand: true, health: true };
 
     fn pixels(draws: &[Draw]) -> Vec<(i32, i32, u32)> {
         let mut out = Vec::new();
@@ -729,26 +754,42 @@ mod tests {
     #[test]
     fn the_held_food_flashes_what_it_restores() {
         // Hunger 13 (6 and a half shanks), a steak: +8 hunger (to 20 max), +12.8 saturation.
-        let b = Bar { food: 13, saturation: 0.0, held: Some((8, 12.8)), millis: 750, ..Bar::default() };
-        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, health: false });
+        let b = Bar { food: 13, saturation: 0.0, held: Some((8, 12.8)), tick: 15, ..Bar::default() };
+        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, offhand: false, health: false });
         let sprites: Vec<_> = over.iter().filter_map(|d| match d { Draw::Sprite { name, x, .. } => Some((*name, *x)), _ => None }).collect();
         // Shanks 7 (half now) to 10 become full.
         assert_eq!(sprites, vec![("hud/food_full", 100 - 6 * 8), ("hud/food_full", 100 - 7 * 8), ("hud/food_full", 100 - 8 * 8), ("hud/food_full", 100 - 9 * 8)]);
-        assert!(over.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(750))));
+        assert!(over.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(15))));
         // An odd gain ends on a half shank, green under the Hunger effect.
         let b = Bar { food: 4, held: Some((1, 0.6)), hunger_effect: true, ..b };
-        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, health: false });
+        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, offhand: false, health: false });
         assert!(matches!(over[..], [Draw::Sprite { name: "hud/food_half_hunger", x: 84, .. }]));
     }
 
     #[test]
     fn the_held_food_saturation_stops_at_the_new_hunger() {
-        let b = Bar { food: 2, saturation: 0.0, held: Some((2, 20.0)), ..Bar::default() };
+        let b = Bar { food: 2, saturation: 0.0, held: Some((2, 20.0)), tick: 8, ..Bar::default() };
         let (_, over) = bar(&icons(), &b, ALL);
         // New hunger 4: saturation can't pass 4, so two shanks' outlines flash, no more.
         let px = pixels(&over);
         assert!(!px.is_empty() && px.iter().all(|p| p.0 >= 92));
-        assert!(px.iter().all(|p| p.2 >> 24 == flash(0)));
+        assert!(px.iter().all(|p| p.2 >> 24 == flash(8)));
+    }
+
+    #[test]
+    fn the_offhand_previews_when_the_main_hand_cannot_be_eaten() {
+        // At full hunger normal food can't be eaten; food that can always be eaten still can.
+        assert!(!can_eat(20, false));
+        assert!(can_eat(20, true));
+        assert!(can_eat(19, false));
+        // The main hand wins when it can be eaten; else the off hand, when that option is on.
+        let steak = Some((8, 12.8));
+        let apple = Some((4, 2.4));
+        assert_eq!(held_food(steak, apple, true), steak);
+        assert_eq!(held_food(steak, apple, false), steak);
+        assert_eq!(held_food(None, apple, true), apple);
+        assert_eq!(held_food(None, apple, false), None);
+        assert_eq!(held_food(None, None, true), None);
     }
 
     #[test]
@@ -775,7 +816,7 @@ mod tests {
         let d = health_preview(&hearts, 7.0, 20.0, 4.0, "normal", false, 750);
         let sprites: Vec<_> = d.iter().filter_map(|d| match d { Draw::Sprite { name, x, .. } => Some((*name, *x)), _ => None }).collect();
         assert_eq!(sprites, vec![("hud/heart/full", 24), ("hud/heart/full", 32), ("hud/heart/half", 40)]);
-        assert!(d.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(750))));
+        assert!(d.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(15))));
         // Past the maximum: only what is left.
         let one = health_preview(&hearts, 19.0, 20.0, 100.0, "normal", false, 0);
         assert!(matches!(one[..], [Draw::Sprite { name: "hud/heart/full", x: 72, .. }]));
@@ -786,12 +827,19 @@ mod tests {
     }
 
     #[test]
-    fn flashing_stays_visible() {
-        for t in (0..3000).step_by(37) {
-            let a = flash(t);
-            assert!((80..=230).contains(&a), "{a}");
+    fn flashing_matches_the_original() {
+        // 0.125 a tick between -0.5 and 1.5, clamped to 0..1, times 0.65 (165.75, cut to 165).
+        assert_eq!(flash(0), 0);
+        assert_eq!(flash(4), 82);
+        for t in [8, 12, 16] {
+            assert_eq!(flash(t), 165, "{t}");
         }
-        assert!(flash(0) < flash(750));
+        for t in [24, 28, 31] {
+            assert_eq!(flash(t), 0, "{t}");
+        }
+        for t in 1..64 {
+            assert_eq!(flash(t), flash(t + 32), "{t}");
+        }
     }
 
     #[test]
