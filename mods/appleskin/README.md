@@ -14,7 +14,8 @@ A remake of the AppleSkin mod's features, written for Horizon (not the original 
   before hunger does.
 - **Exhaustion under the hunger bar:** a pale bar fills from the right as you run, jump and fight; when it is full a
   point of saturation (or hunger) goes.
-- **What the held food restores:** holding food, the shanks and saturation it would add flash on the bar.
+- **What the held food restores:** holding food, the shanks, saturation and hearts it would add flash on the
+  hunger and health bars.
 - `/food` says your exact hunger, saturation and exhaustion in chat.
 - `/appleskin` lists the commands. Each part can be turned off in Options > Mods > AppleSkin for Horizon.
 

@@ -30,6 +30,22 @@ fn appleskin_health_hud(
             _ => None,
         })
         .collect();
+    // The heart containers, as the layout drew them (rightmost first): health order is left to right, and the
+    // absorption hearts come first, so only the last `containers` are the player's own.
+    let is_heart = |d: &GuiDraw| {
+        matches!(d, GuiDraw::Sprite { sprite, .. } if sprite.starts_with("hud/heart/") && sprite.contains("container") && !sprite.contains("vehicle"))
+    };
+    let mut hearts: Vec<(i32, i32)> = out
+        .iter()
+        .filter(|d| is_heart(d))
+        .filter_map(|d| match d {
+            GuiDraw::Sprite { x, y, .. } => Some((*x, *y)),
+            _ => None,
+        })
+        .collect();
+    let containers = ((inputs.max_health / 2.0).ceil() as usize).min(hearts.len());
+    hearts.drain(..hearts.len() - containers);
+    hearts.reverse();
     let bar = m::Bar {
         food: inputs.food,
         saturation: inputs.saturation,
@@ -39,6 +55,19 @@ fn appleskin_health_hud(
         millis: inputs.millis,
     };
     let (under, over) = m::bar(&icons, &bar, shown);
+    let mut restored: Vec<m::Draw> = Vec::new();
+    if shown.health {
+        let kind = match inputs.kind {
+            horizon_client::hud_layout::HeartKind::Normal => "normal",
+            horizon_client::hud_layout::HeartKind::Poisoned => "poisoned",
+            horizon_client::hud_layout::HeartKind::Withered => "withered",
+            horizon_client::hud_layout::HeartKind::Frozen => "frozen",
+        };
+        let increment = held.map_or(0.0, |(nutrition, saturation)| {
+            m::estimated_health(inputs.food, inputs.saturation, exhaustion, (nutrition, saturation), inputs.health < inputs.max_health)
+        });
+        restored = m::health_preview(&hearts, inputs.health, inputs.max_health, increment, kind, inputs.hardcore, inputs.millis);
+    }
     let gui = |d: m::Draw| match d {
         m::Draw::Sprite { name, x, y, color } => GuiDraw::Sprite {
             sprite: std::borrow::Cow::Borrowed(name),
@@ -61,6 +90,6 @@ fn appleskin_health_hud(
     };
     let at = out.iter().position(is_shank).unwrap_or(out.len());
     out.splice(at..at, under.into_iter().map(gui));
-    out.extend(over.into_iter().map(gui));
+    out.extend(over.into_iter().chain(restored).map(gui));
     *draws = Some(out);
 }

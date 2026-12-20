@@ -69,6 +69,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("saturation", "Saturation on the hunger bar"),
     ("exhaustion", "Exhaustion under the hunger bar"),
     ("preview", "What the held food restores"),
+    ("health", "Health the held food restores"),
     ("tooltip", "Food values in tooltips"),
 ];
 
@@ -355,6 +356,7 @@ pub struct Shown {
     pub saturation: bool,
     pub exhaustion: bool,
     pub preview: bool,
+    pub health: bool,
 }
 
 impl Shown {
@@ -364,10 +366,11 @@ impl Shown {
             saturation: flag("saturation", &read),
             exhaustion: flag("exhaustion", &read),
             preview: flag("preview", &read),
+            health: flag("health", &read),
         }
     }
     pub fn any(self) -> bool {
-        self.saturation || self.exhaustion || self.preview
+        self.saturation || self.exhaustion || self.preview || self.health
     }
 }
 
@@ -495,6 +498,102 @@ pub fn bar(icons: &[(i32, i32)], b: &Bar, shown: Shown) -> (Vec<Draw>, Vec<Draw>
     (under, over)
 }
 
+/// The health (in points) the held food would restore, as the game regenerates it: only while hurt and while the
+/// hunger it leaves is 18 or more; each 4 exhaustion takes a saturation point (or a hunger point), and a heal costs
+/// 6 exhaustion - fast (1 per point) at full hunger with saturation, slow (1 per 6) otherwise. Like the original
+/// AppleSkin, the Regeneration effect the food may give is not counted.
+pub fn estimated_health(food: i32, saturation: f32, exhaustion: f32, held: (u32, f32), hurt: bool) -> f32 {
+    if !hurt || !saturation.is_finite() || !exhaustion.is_finite() {
+        return 0.0;
+    }
+    let mut food = (food + held.0 as i32).min(20);
+    if food < 18 {
+        return 0.0;
+    }
+    let mut saturation = (saturation + held.1).min(food as f32);
+    let mut exhaustion = exhaustion;
+    let mut health = 0.0f32;
+    const REGEN: f32 = 6.0;
+    while food >= 18 {
+        while exhaustion > EXHAUSTION_MAX {
+            exhaustion -= EXHAUSTION_MAX;
+            if saturation > 0.0 {
+                saturation = (saturation - 1.0).max(0.0);
+            } else {
+                food -= 1;
+            }
+        }
+        if food >= 20 && saturation > f32::MIN_POSITIVE {
+            // Fast regeneration: as many heals as it takes to pass EXHAUSTION_MAX, done in one step.
+            let limited = saturation.min(REGEN);
+            let next_up = f32::from_bits(EXHAUSTION_MAX.to_bits() + 1);
+            let n = ((next_up - exhaustion) / limited).ceil().max(1.0) as i32;
+            health += (limited / REGEN) * n as f32;
+            exhaustion += limited * n as f32;
+        } else {
+            health += 1.0;
+            exhaustion += REGEN;
+        }
+    }
+    health
+}
+
+/// The hearts the held food would restore, flashing like the hunger preview: over the hearts at `icons` (left one
+/// first) that go from empty or half to more. `kind` and `hardcore` pick the heart sprites, as the game drew them.
+pub fn health_preview(
+    icons: &[(i32, i32)],
+    health: f32,
+    max_health: f32,
+    increment: f32,
+    kind: &str,
+    hardcore: bool,
+    millis: i64,
+) -> Vec<Draw> {
+    let mut out = Vec::new();
+    if increment <= 0.0 {
+        return out;
+    }
+    let alpha = flash(millis);
+    let new_health = (health + increment).min(max_health);
+    let base = match kind {
+        "poisoned" => "hud/heart/poisoned_",
+        "withered" => "hud/heart/withered_",
+        "frozen" => "hud/heart/frozen_",
+        _ => "hud/heart/",
+    };
+    for (i, &(x, y)) in icons.iter().enumerate() {
+        let level = 2.0 * i as f32;
+        let name = if new_health >= level + 2.0 && health < level + 2.0 {
+            "full"
+        } else if new_health >= level + 1.0 && health < level + 1.0 {
+            "half"
+        } else {
+            continue;
+        };
+        // The pack's own sprite names: `hud/heart/full`, `hud/heart/hardcore_full`, `hud/heart/poisoned_full`...
+        let name: &'static str = match (base, hardcore, name) {
+            ("hud/heart/", false, "full") => "hud/heart/full",
+            ("hud/heart/", false, _) => "hud/heart/half",
+            ("hud/heart/", true, "full") => "hud/heart/hardcore_full",
+            ("hud/heart/", true, _) => "hud/heart/hardcore_half",
+            ("hud/heart/poisoned_", false, "full") => "hud/heart/poisoned_full",
+            ("hud/heart/poisoned_", false, _) => "hud/heart/poisoned_half",
+            ("hud/heart/poisoned_", true, "full") => "hud/heart/poisoned_hardcore_full",
+            ("hud/heart/poisoned_", true, _) => "hud/heart/poisoned_hardcore_half",
+            ("hud/heart/withered_", false, "full") => "hud/heart/withered_full",
+            ("hud/heart/withered_", false, _) => "hud/heart/withered_half",
+            ("hud/heart/withered_", true, "full") => "hud/heart/withered_hardcore_full",
+            ("hud/heart/withered_", true, _) => "hud/heart/withered_hardcore_half",
+            ("hud/heart/frozen_", false, "full") => "hud/heart/frozen_full",
+            ("hud/heart/frozen_", false, _) => "hud/heart/frozen_half",
+            ("hud/heart/frozen_", true, "full") => "hud/heart/frozen_hardcore_full",
+            _ => "hud/heart/frozen_hardcore_half",
+        };
+        out.push(Draw::Sprite { name, x, y, color: with_alpha(0xFFFFFF, alpha) });
+    }
+    out
+}
+
 /// The most icons a tooltip row shows; a bigger value ends its row in `x12` instead.
 pub const TOOLTIP_ICONS: usize = 10;
 
@@ -565,7 +664,7 @@ mod tests {
     fn icons() -> Vec<(i32, i32)> {
         (0..10).map(|n| (100 - n * 8, 50)).collect()
     }
-    const ALL: Shown = Shown { saturation: true, exhaustion: true, preview: true };
+    const ALL: Shown = Shown { saturation: true, exhaustion: true, preview: true, health: true };
 
     fn pixels(draws: &[Draw]) -> Vec<(i32, i32, u32)> {
         let mut out = Vec::new();
@@ -631,14 +730,14 @@ mod tests {
     fn the_held_food_flashes_what_it_restores() {
         // Hunger 13 (6 and a half shanks), a steak: +8 hunger (to 20 max), +12.8 saturation.
         let b = Bar { food: 13, saturation: 0.0, held: Some((8, 12.8)), millis: 750, ..Bar::default() };
-        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true });
+        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, health: false });
         let sprites: Vec<_> = over.iter().filter_map(|d| match d { Draw::Sprite { name, x, .. } => Some((*name, *x)), _ => None }).collect();
         // Shanks 7 (half now) to 10 become full.
         assert_eq!(sprites, vec![("hud/food_full", 100 - 6 * 8), ("hud/food_full", 100 - 7 * 8), ("hud/food_full", 100 - 8 * 8), ("hud/food_full", 100 - 9 * 8)]);
         assert!(over.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(750))));
         // An odd gain ends on a half shank, green under the Hunger effect.
         let b = Bar { food: 4, held: Some((1, 0.6)), hunger_effect: true, ..b };
-        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true });
+        let (_, over) = bar(&icons(), &b, Shown { saturation: false, exhaustion: false, preview: true, health: false });
         assert!(matches!(over[..], [Draw::Sprite { name: "hud/food_half_hunger", x: 84, .. }]));
     }
 
@@ -650,6 +749,40 @@ mod tests {
         let px = pixels(&over);
         assert!(!px.is_empty() && px.iter().all(|p| p.0 >= 92));
         assert!(px.iter().all(|p| p.2 >> 24 == flash(0)));
+    }
+
+    #[test]
+    fn the_held_food_estimates_health() {
+        // Not hurt: nothing to restore.
+        assert_eq!(estimated_health(20, 10.0, 0.0, (8, 12.8), false), 0.0);
+        // Hunger under 18 after eating: no natural regeneration.
+        assert_eq!(estimated_health(9, 0.0, 0.0, (4, 2.4), true), 0.0);
+        // Full hunger and saturation: fast regeneration; more saturation heals more.
+        let some = estimated_health(20, 5.0, 0.0, (0, 0.0), true);
+        assert!(some > 0.0);
+        assert!(estimated_health(20, 10.0, 0.0, (0, 0.0), true) > some);
+        // A food that fills the bar from below 18 reaches regeneration.
+        assert!(estimated_health(17, 0.0, 0.0, (4, 2.4), true) > 0.0);
+        // Odd values (NaN from a server that sends nothing) give nothing.
+        assert_eq!(estimated_health(20, f32::NAN, 0.0, (0, 0.0), true), 0.0);
+        assert_eq!(estimated_health(20, 5.0, f32::NAN, (0, 0.0), true), 0.0);
+    }
+
+    #[test]
+    fn the_held_food_flashes_restored_hearts() {
+        let hearts: Vec<(i32, i32)> = (0..10).map(|i| (i * 8, 20)).collect();
+        // 7 health (3 and a half hearts) and a +4 estimate: hearts 3 and 4 fill, heart 5 goes half.
+        let d = health_preview(&hearts, 7.0, 20.0, 4.0, "normal", false, 750);
+        let sprites: Vec<_> = d.iter().filter_map(|d| match d { Draw::Sprite { name, x, .. } => Some((*name, *x)), _ => None }).collect();
+        assert_eq!(sprites, vec![("hud/heart/full", 24), ("hud/heart/full", 32), ("hud/heart/half", 40)]);
+        assert!(d.iter().all(|d| matches!(d, Draw::Sprite { color, .. } if *color >> 24 == flash(750))));
+        // Past the maximum: only what is left.
+        let one = health_preview(&hearts, 19.0, 20.0, 100.0, "normal", false, 0);
+        assert!(matches!(one[..], [Draw::Sprite { name: "hud/heart/full", x: 72, .. }]));
+        // Poisoned and hardcore pick the game's sprites; nothing without an estimate.
+        let poisoned = health_preview(&hearts, 2.0, 20.0, 1.0, "poisoned", true, 0);
+        assert!(matches!(poisoned[..], [Draw::Sprite { name: "hud/heart/poisoned_hardcore_half", .. }]));
+        assert!(health_preview(&hearts, 7.0, 20.0, 0.0, "normal", false, 0).is_empty());
     }
 
     #[test]
