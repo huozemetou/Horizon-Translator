@@ -107,7 +107,7 @@ Only add mods whose author agreed to share them here. See docs/MAINTAINING.md, "
 ## Working on this repo
 
 - Tests: `bash mod-converter/test/kit-test.sh` (the kit; set `HORIZON_SRC`), `bash mod-converter/test/run-test.sh`
-  (the converter).
+  (the converter), `bash test/regression-corpus.sh` (whole packs: skips the ones not in `/tmp`; see its header).
 - Build the app with `scripts/build-desktop.sh` outside OneDrive or any synced folder (set `BUILD_DIR`/`DIST_DIR`):
   sync tools lock build files.
 - Don't push, tag or publish releases for the owner; they upload.
